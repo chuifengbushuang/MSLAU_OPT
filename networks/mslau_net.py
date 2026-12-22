@@ -343,16 +343,13 @@ class HieraBlockAdapterMAFA(nn.Module):
 
 
 class HieraBlockAdapterMAFAv2(nn.Module):
-    """MAFA-inspired prompt adapter (fusion v2).
+    """MAFA-inspired prompt adapter (v2 branches, plain sum fusion).
 
-    Same stage-adaptive multi-scale conv branches as the v1 MAFA adapter, but
-    the fusion step is upgraded following Plan A:
-      - per-branch dual-pooling descriptor [GAP ; GMP] (keeps branch identity
-        and adds a peak-response cue that favours small salient objects),
-      - descriptor concatenated over branches,
-      - LayerNorm + a wider selection MLP (hidden=64),
-      - softmax selection across branches, zero-init residual output.
-    No frequency filtering (removed vs. the original MAFA).
+    Same stage-adaptive multi-scale conv branches as the v1 MAFA adapter and
+    the same zero-init residual output as v2, but the adaptive branch
+    selection of v2 (per-branch [GAP;GMP] descriptors, LayerNorm + selection
+    MLP, softmax branch weights) is removed: the branch outputs are merged by
+    a plain element-wise sum before the up projection. No frequency filtering.
     """
 
     STAGE_KERNELS = {
@@ -385,11 +382,6 @@ class HieraBlockAdapterMAFAv2(nn.Module):
             for kernel in self.branch_kernels
         ])
 
-        descriptor_dim = 2 * self.num_branches * bottleneck
-        self.fusion_norm = nn.LayerNorm(descriptor_dim)
-        self.fusion_fc1 = nn.Linear(descriptor_dim, hidden)
-        self.fusion_fc2 = nn.Linear(hidden, self.num_branches * bottleneck)
-
         self.up = nn.Conv2d(bottleneck, dim, 1)
         nn.init.zeros_(self.up.weight)
         nn.init.zeros_(self.up.bias)
@@ -400,22 +392,9 @@ class HieraBlockAdapterMAFAv2(nn.Module):
         feat = self.down(x_nchw)
         branch_outputs = [branch(feat) for branch in self.branches]
 
-        descriptors = []
-        for branch_output in branch_outputs:
-            gap = F.adaptive_avg_pool2d(branch_output, 1).flatten(1)
-            gmp = branch_output.amax(dim=(2, 3))
-            descriptors.append(torch.cat([gap, gmp], dim=1))
-        descriptor = torch.cat(descriptors, dim=1)
-
-        descriptor = self.fusion_norm(descriptor)
-        descriptor = self.fusion_fc2(F.gelu(self.fusion_fc1(descriptor)))
-        weights = descriptor.view(
-            -1, self.num_branches, self.bottleneck, 1, 1)
-        weights = torch.softmax(weights, dim=1)
-
-        fused = torch.zeros_like(branch_outputs[0])
-        for index in range(self.num_branches):
-            fused = fused + weights[:, index] * branch_outputs[index]
+        fused = branch_outputs[0]
+        for branch_output in branch_outputs[1:]:
+            fused = fused + branch_output
 
         delta = self.up(fused).permute(0, 2, 3, 1).contiguous()
         return self.block(x + delta)

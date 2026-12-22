@@ -850,9 +850,10 @@ if __name__ == "__main__":
                 "zero-init residual output")
         if model.decoder_mode == "p5_sam2unet_mafa_v2":
             logging.info(
-                "P5 MAFA-v2 adapter: stage-adaptive branches, fusion v2 "
-                "(per-branch [GAP;GMP] descriptor + LayerNorm + hidden=64 "
-                "selection MLP), no frequency filtering, zero-init residual")
+                "P5 MAFA-v2 adapter (plain fusion): stage-adaptive branches, "
+                "adaptive branch selection removed (no [GAP;GMP] descriptor / "
+                "selection MLP / softmax weights), direct sum of branch "
+                "outputs, no frequency filtering, zero-init residual")
         if model.decoder_mode == "p5_sam2unet_mafa_v3":
             logging.info(
                 "P5 MAFA-v3 adapter: stage-adaptive branches, fusion v3 "
